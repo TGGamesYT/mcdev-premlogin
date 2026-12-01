@@ -7,6 +7,7 @@ import com.intellij.openapi.externalSystem.model.execution.ExternalSystemTaskExe
 import com.intellij.openapi.project.Project;
 
 import java.lang.reflect.Method;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class MinecraftRunConfigUpdater {
@@ -18,10 +19,10 @@ public class MinecraftRunConfigUpdater {
                     "(--userType\\s+\\S+)"
     );
 
-    // Any previously-injected "--args=..." block that carries our login flags, so re-running stays
-    // idempotent instead of stacking duplicate --args onto a Gradle run configuration.
+    // A Gradle "--args=..." segment (double-quoted, single-quoted, or a single unquoted token).
+    // Used to merge our login flags into the existing --args instead of appending another one.
     private static final Pattern GRADLE_ARGS_PATTERN = Pattern.compile(
-            "--args=([\"'])(?:(?!\\1).)*?(?:--username|--accessToken)(?:(?!\\1).)*?\\1"
+            "--args=(?:\"([^\"]*)\"|'([^']*)'|(\\S+))"
     );
 
     private static String configName = "Minecraft Client";
@@ -162,12 +163,48 @@ public class MinecraftRunConfigUpdater {
         String params = settings.getScriptParameters();
         if (params == null) params = "";
 
-        // Drop our previously-injected --args block so repeated runs don't accumulate duplicates.
-        params = GRADLE_ARGS_PATTERN.matcher(params).replaceAll("").trim();
-        params = (params + " --args=\"" + loginArgs(acc) + "\"").trim();
-
-        settings.setScriptParameters(params);
+        settings.setScriptParameters(mergeGradleArgs(params, acc));
         return true;
+    }
+
+    /**
+     * Merges the account's login flags into the Gradle {@code --args="…"} segment of a script
+     * parameters string, keeping everything else intact:
+     * <ul>
+     *   <li>Collapses any number of existing {@code --args=…} segments into a single one (fixing the
+     *       earlier bug that stacked duplicates), preserving the user's own args inside it.</li>
+     *   <li>Replaces only our login flags ({@code --username/--uuid/--accessToken/--userType})
+     *       within that segment, so re-running updates them in place instead of adding more.</li>
+     *   <li>If there is no {@code --args} yet, adds one.</li>
+     * </ul>
+     */
+    static String mergeGradleArgs(String params, MinecraftAccount acc) {
+        if (params == null) params = "";
+
+        // Collect the inner content of every --args=… segment, and strip them from the string so the
+        // remaining (non-args) Gradle parameters are left untouched.
+        StringBuilder inner = new StringBuilder();
+        Matcher m = GRADLE_ARGS_PATTERN.matcher(params);
+        while (m.find()) {
+            String val = m.group(1) != null ? m.group(1)
+                    : m.group(2) != null ? m.group(2) : m.group(3);
+            if (val != null && !val.isEmpty()) {
+                if (inner.length() > 0) inner.append(' ');
+                inner.append(val);
+            }
+        }
+        String remaining = normalizeSpaces(GRADLE_ARGS_PATTERN.matcher(params).replaceAll(" "));
+
+        // Within the merged --args content, replace our login flags and append the current ones.
+        String merged = normalizeSpaces(MC_ARGS_PATTERN.matcher(inner.toString()).replaceAll(" "));
+        merged = normalizeSpaces(merged + " " + loginArgs(acc));
+
+        String argsSegment = "--args=\"" + merged + "\"";
+        return remaining.isEmpty() ? argsSegment : remaining + " " + argsSegment;
+    }
+
+    private static String normalizeSpaces(String s) {
+        return s == null ? "" : s.trim().replaceAll("\\s+", " ");
     }
 
     /** The login program arguments for an account (premium carries uuid/token, cracked is name-only). */
