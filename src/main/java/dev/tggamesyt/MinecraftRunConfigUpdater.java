@@ -149,10 +149,28 @@ public class MinecraftRunConfigUpdater {
 
     /**
      * Gradle path ({@code GradleRunConfiguration} / {@code ExternalSystemRunConfiguration}). The
-     * login flags are passed through the run task's {@code --args="…"} script parameter. Returns
-     * true if the config exposes external-system settings and we wrote to them.
+     * login flags are passed through the run task's {@code --args="…"} option.
+     *
+     * <p>Prefer the configuration's unified command line ({@code getRawCommandLine()} / the "Tasks
+     * and arguments" field). A task option like {@code --args} is stored in {@code taskNames}, not
+     * {@code scriptParameters}; writing {@code scriptParameters} directly therefore produces a
+     * <em>second</em> {@code --args} that collides with the user's, and Gradle refuses to start with
+     * "Multiple arguments were provided for command-line option '--args'". Editing the raw command
+     * line (which Gradle re-parses and re-splits canonically) keeps it a single {@code --args}.
      */
     private static boolean applyGradleArgs(RunConfiguration config, MinecraftAccount acc) throws Exception {
+        Method getRaw = findMethod(config.getClass(), "getRawCommandLine");
+        Method setRaw = findMethod(config.getClass(), "setRawCommandLine", String.class);
+        if (getRaw != null && setRaw != null) {
+            getRaw.setAccessible(true);
+            setRaw.setAccessible(true);
+            Object rawCmd = getRaw.invoke(config);
+            String cmdLine = rawCmd instanceof String ? (String) rawCmd : "";
+            setRaw.invoke(config, mergeGradleArgs(cmdLine, acc));
+            return true;
+        }
+
+        // Fallback for other external-system configs without a raw command line.
         Method getSettings = findMethod(config.getClass(), "getSettings");
         if (getSettings == null) return false;
         getSettings.setAccessible(true);
@@ -168,8 +186,9 @@ public class MinecraftRunConfigUpdater {
     }
 
     /**
-     * Merges the account's login flags into the Gradle {@code --args="…"} segment of a script
-     * parameters string, keeping everything else intact:
+     * Merges the account's login flags into the Gradle {@code --args="…"} segment of a command line
+     * (or script-parameters string), keeping everything else — the task name, global options and the
+     * user's own args — intact:
      * <ul>
      *   <li>Collapses any number of existing {@code --args=…} segments into a single one (fixing the
      *       earlier bug that stacked duplicates), preserving the user's own args inside it.</li>
