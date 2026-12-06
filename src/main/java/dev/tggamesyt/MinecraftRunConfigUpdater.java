@@ -138,9 +138,10 @@ public class MinecraftRunConfigUpdater {
             }
         }
 
-        // Remove any login flags we (or a previous run) added, then append the current account's.
-        args = MC_ARGS_PATTERN.matcher(args).replaceAll("").trim();
-        args = (args + " " + loginArgs(acc)).trim();
+        // Remove any login flags we (or a previous run) added, then put the current account's at the
+        // front so the user's own args stay at the end (where they're easy to keep editing).
+        String userArgs = MC_ARGS_PATTERN.matcher(args).replaceAll(" ").trim().replaceAll("\\s+", " ");
+        args = (loginArgs(acc) + " " + userArgs).trim();
 
         setter.setAccessible(true);
         setter.invoke(config, args);
@@ -214,9 +215,10 @@ public class MinecraftRunConfigUpdater {
         }
         String remaining = normalizeSpaces(GRADLE_ARGS_PATTERN.matcher(params).replaceAll(" "));
 
-        // Within the merged --args content, replace our login flags and append the current ones.
-        String merged = normalizeSpaces(MC_ARGS_PATTERN.matcher(inner.toString()).replaceAll(" "));
-        merged = normalizeSpaces(merged + " " + loginArgs(acc));
+        // Replace our login flags with the current ones, placed at the front so the user's own args
+        // keep their position at the end of --args (where the editor's cursor naturally sits).
+        String userArgs = normalizeSpaces(MC_ARGS_PATTERN.matcher(inner.toString()).replaceAll(" "));
+        String merged = normalizeSpaces(loginArgs(acc) + " " + userArgs);
 
         String argsSegment = "--args=\"" + merged + "\"";
         return remaining.isEmpty() ? argsSegment : remaining + " " + argsSegment;
