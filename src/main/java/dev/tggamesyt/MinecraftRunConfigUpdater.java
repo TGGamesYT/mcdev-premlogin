@@ -7,17 +7,15 @@ import com.intellij.openapi.externalSystem.model.execution.ExternalSystemTaskExe
 import com.intellij.openapi.project.Project;
 
 import java.lang.reflect.Method;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class MinecraftRunConfigUpdater {
 
-    private static final Pattern MC_ARGS_PATTERN = Pattern.compile(
-            "(--username\\s+\\S+)|" +
-                    "(--uuid\\s+\\S+)|" +
-                    "(--accessToken\\s+\\S+)|" +
-                    "(--userType\\s+\\S+)"
-    );
+    // The Minecraft login flags we manage, in a stable order.
+    private static final String[] LOGIN_FLAGS = {"--username", "--uuid", "--accessToken", "--userType"};
 
     // A Gradle "--args=..." segment (double-quoted, single-quoted, or a single unquoted token).
     // Used to merge our login flags into the existing --args instead of appending another one.
@@ -138,10 +136,9 @@ public class MinecraftRunConfigUpdater {
             }
         }
 
-        // Remove any login flags we (or a previous run) added, then put the current account's at the
-        // front so the user's own args stay at the end (where they're easy to keep editing).
-        String userArgs = MC_ARGS_PATTERN.matcher(args).replaceAll(" ").trim().replaceAll("\\s+", " ");
-        args = (loginArgs(acc) + " " + userArgs).trim();
+        // Update each login flag's value in place (appending only the ones that are missing), so the
+        // user's own args and the overall order are left exactly as they are.
+        args = applyLoginFlags(args, acc);
 
         setter.setAccessible(true);
         setter.invoke(config, args);
@@ -215,10 +212,9 @@ public class MinecraftRunConfigUpdater {
         }
         String remaining = normalizeSpaces(GRADLE_ARGS_PATTERN.matcher(params).replaceAll(" "));
 
-        // Replace our login flags with the current ones, placed at the front so the user's own args
-        // keep their position at the end of --args (where the editor's cursor naturally sits).
-        String userArgs = normalizeSpaces(MC_ARGS_PATTERN.matcher(inner.toString()).replaceAll(" "));
-        String merged = normalizeSpaces(loginArgs(acc) + " " + userArgs);
+        // Update each login flag's value in place inside the (collapsed) --args content, leaving the
+        // user's own args and their positions untouched; missing flags are appended.
+        String merged = applyLoginFlags(inner.toString(), acc);
 
         String argsSegment = "--args=\"" + merged + "\"";
         return remaining.isEmpty() ? argsSegment : remaining + " " + argsSegment;
@@ -228,16 +224,55 @@ public class MinecraftRunConfigUpdater {
         return s == null ? "" : s.trim().replaceAll("\\s+", " ");
     }
 
-    /** The login program arguments for an account (premium carries uuid/token, cracked is name-only). */
-    private static String loginArgs(MinecraftAccount acc) {
-        if (acc.type == MinecraftAccount.Type.CRACKED) {
-            return "--username " + acc.username;
+    /**
+     * Updates the Minecraft login flags inside an argument string in place, preserving everything
+     * else (the user's own args and the overall order):
+     * <ul>
+     *   <li>Each of {@code --username/--uuid/--accessToken/--userType} that is already present has
+     *       its value replaced where it sits; any duplicate of that flag is dropped.</li>
+     *   <li>Flags that don't apply to the account (uuid/token/userType for a cracked account) are
+     *       removed if present.</li>
+     *   <li>Flags that apply but are missing are appended at the end.</li>
+     * </ul>
+     */
+    static String applyLoginFlags(String argString, MinecraftAccount acc) {
+        String result = argString == null ? "" : argString;
+
+        // Desired flag -> value, in a stable order (used when appending missing ones).
+        Map<String, String> desired = new LinkedHashMap<>();
+        desired.put("--username", acc.username);
+        if (acc.type != MinecraftAccount.Type.CRACKED) {
+            // Use the stored token even if marked expired; a background refresh updates it shortly.
+            desired.put("--uuid", acc.uuid);
+            desired.put("--accessToken", acc.accessToken);
+            desired.put("--userType", "msa");
         }
-        // Use the stored token even if marked expired; a background refresh will update it shortly.
-        return "--username " + acc.username
-                + " --uuid " + acc.uuid
-                + " --accessToken " + acc.accessToken
-                + " --userType msa";
+
+        for (String flag : LOGIN_FLAGS) {
+            Pattern p = Pattern.compile(Pattern.quote(flag) + "\\s+\\S+");
+            String value = desired.get(flag);
+            if (value == null) {
+                // Not applicable to this account (e.g. switched to cracked): strip it out.
+                result = p.matcher(result).replaceAll(" ");
+                continue;
+            }
+            String replacement = Matcher.quoteReplacement(flag + " " + value);
+            if (p.matcher(result).find()) {
+                // Replace the first occurrence in place; drop any later duplicates of this flag.
+                StringBuffer sb = new StringBuffer();
+                boolean first = true;
+                Matcher m = p.matcher(result);
+                while (m.find()) {
+                    m.appendReplacement(sb, first ? replacement : "");
+                    first = false;
+                }
+                m.appendTail(sb);
+                result = sb.toString();
+            } else {
+                result = normalizeSpaces(result) + " " + flag + " " + value;
+            }
+        }
+        return normalizeSpaces(result);
     }
 
     /** Finds a Minecraft client run configuration's settings, or null if none exists yet. */
