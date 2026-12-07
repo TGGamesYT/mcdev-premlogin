@@ -6,7 +6,7 @@ plugins {
 }
 
 group 'dev.tggamesyt'
-version '1.11'
+version '1.12'
 
 repositories {
     mavenCentral()
@@ -55,11 +55,8 @@ tasks.test {
 }
 tasks {
     patchPluginXml {
-        changeNotes.set("1.11:<br>"
-                + "- Your account now applies again on the newest Minecraft versions and the latest Minecraft Dev run configurations.<br>"
-                + "- Better, more reliable detection of Minecraft Dev projects overall, including projects you open or clone without importing Gradle first.<br>"
-                + "- You can now mark any project as a Minecraft project in settings, to show the account button even when it isn't auto-detected.<br>"
-                + "- New --minecraftArgsHere placeholder: drop it into a run configuration or terminal command and it's automatically replaced with your login details when you run. It works in normal run configs out of the box, and can be enabled for Gradle run configs and the terminal from settings.")
+        changeNotes.set("1.12:<br>"
+                + "- adding additional arguments to the run configuration now doesnt duplicate the --args block making it not launch properly.")
     }
 
     buildPlugin {
